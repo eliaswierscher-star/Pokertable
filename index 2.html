@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Poker-Chips</title>
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Poker">
+<meta name="claude:search" content="Chip-Zähler für Texas Hold’em mit echten Karten für 2 bis 10 Spieler. Namen, Blinds und Startchips sind einstellbar, die Seite führt Stacks, Pot, Side-Pots und Verlauf.">
+<style>
+:root{color-scheme:dark;--bg:#0f4a33;--card:#14211c;--ink:#f6f1e4;--dim:#a9bcb1;--red:#b3202e;--gold:#f2c14e;--line:#48584f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:17px Georgia,serif;display:flex;flex-direction:column;gap:6px;padding:8px;max-width:520px;margin:auto}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+button{font-weight:700;touch-action:manipulation}button:disabled{opacity:.35}.go{background:var(--red);border-color:var(--red)}
+#pot{text-align:center;border:5px solid #6b3f1f;box-shadow:0 0 0 2px var(--gold);border-radius:60px;padding:6px;background:#17603f}
+#pot b{display:block;font-size:2.5rem;color:var(--gold)}small{color:var(--dim);font-size:14px}
+#list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:5px;padding:2px}
+.p{flex:1 0 auto;max-height:92px;display:flex;justify-content:space-between;align-items:center;background:var(--card);border:2px solid var(--line);border-radius:12px;padding:6px 12px;text-align:left}
+.p b{font-size:1.25rem}.p .st{font-size:1.6rem;color:var(--gold);text-align:right}.st small{display:block}
+.turn,.sel{border-color:var(--gold);box-shadow:0 0 12px var(--gold)}.out{opacity:.45}
+.row{display:flex;gap:6px;margin-top:6px}.row>*{flex:1}
+input[type=range]{width:100%;padding:0;border:0;background:none;accent-color:var(--gold);height:32px;margin-top:4px}
+#sheet{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
+#sheet input{width:100%}#sheet .row>button{flex:0 0 auto}label{flex:1;font-size:14px;color:var(--dim)}h2{margin:16px 0 0;font-size:1.2rem}
+</style></head><body>
+<div id="pot"></div><div id="list"></div><div id="panel"></div><div id="sheet" hidden></div>
+<script>
+const PH=['Vor dem Flop','Flop (3 Karten)','Turn','River'];
+let s,hist=[],raise=0,confirmNew=false;
+const $=i=>document.getElementById(i);
+const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const sum=k=>s.p.reduce((a,p)=>a+p[k],0);
+const can=p=>!p.f&&p.c>0;
+const P=(n,c)=>({n,c,t:0,r:0,f:false,w:false,sel:false,acted:false,re:0});
+function next(i,ok){const n=s.p.length;for(let k=1;k<=n;k++){const j=(i+k+n)%n;if(ok(s.p[j]))return j}return -1}
+function log(m){s.msg=m;s.log.unshift('Hand '+s.hand+': '+m);s.log.length=Math.min(s.log.length,30)}
+function save(){try{localStorage.setItem('poker3',JSON.stringify(s))}catch(e){}}
+function keep(){hist.push(JSON.stringify(s));if(hist.length>60)hist.shift()}
+function put(p,v){v=Math.min(v,p.c);p.c-=v;p.r+=v;p.t+=v}
+function fresh(names,start,sbv,every){s={p:names.map(n=>P(n,start)),d:names.length-2,sbv,start,every,hand:0,log:[],msg:''};newHand()}
+function newHand(){
+ const stay=p=>!p.gone&&p.c>0;
+ const dealer=s.p[next(s.d,stay)];
+ s.p=s.p.filter(p=>!p.gone);
+ s.p.forEach(p=>Object.assign(p,{t:0,r:0,f:p.c<=0,w:false,sel:false,acted:false}));
+ Object.assign(s,{win:false,pend:false,rd:1,cur:0,turn:-1});
+ if(s.p.filter(can).length<2){s.over=true;s.d=0;s.msg='Zu wenig Spieler: füge einen hinzu oder kaufe nach';return}
+ s.over=false;s.hand++;
+ if(s.every&&s.hand>1&&(s.hand-1)%s.every==0)s.sbv*=2;
+ s.d=s.p.indexOf(dealer);
+ s.sb=s.p.filter(can).length==2?s.d:next(s.d,can);
+ s.bb=next(s.sb,can);
+ put(s.p[s.sb],s.sbv);put(s.p[s.bb],s.sbv*2);
+ s.cur=s.min=s.sbv*2;
+ advance(s.bb);
+}
+function advance(from){
+ const open=s.p.filter(can),top=Math.max(...s.p.map(p=>p.r));
+ const j=next(from,p=>can(p)&&(!p.acted||p.r<s.cur));
+ if(j<0||(open.length<2&&open.every(p=>p.r>=top))){s.turn=-1;s.pend=true}else s.turn=j;
+}
+function endRound(){
+ if(!s.pend)return;
+ s.pend=false;s.p.forEach(p=>{p.r=0;p.acted=false});s.cur=0;s.min=s.sbv*2;
+ if(s.rd>=4||s.p.filter(can).length<2)s.win=true;
+ else{s.rd++;s.turn=next(s.d,can)}
+ raise=0;draw();
+}
+function later(){if(s.pend)setTimeout(endRound,900)}
+function after(i){
+ const left=s.p.filter(p=>!p.f);
+ if(left.length==1){const g=sum('t');left[0].c+=g;log(left[0].n+' gewinnt '+g);newHand()}
+ else if(i>=0)advance(i);
+ raise=0;draw();later();
+}
+function act(v){
+ const i=s.turn,p=s.p[i];if(!p||s.win)return;
+ keep();put(p,v);p.acted=true;s.msg='';
+ if(p.r>s.cur){if(p.r-s.cur>=s.min){s.min=p.r-s.cur;s.p.forEach(q=>{if(q!=p)q.acted=false})}s.cur=p.r}
+ after(i);
+}
+function fold(){const i=s.turn;if(i<0)return;keep();s.p[i].f=true;s.msg='';after(i)}
+function pick(i){const p=s.p[i];if(!s.win||p.f||p.w)return;p.sel=!p.sel;draw()}
+function pay(){
+ const W=s.p.filter(p=>p.sel);if(!W.length)return;keep();
+ const total=sum('t');let o;
+ while((o=W.filter(p=>p.t>0)).length){
+  const cap=Math.min(...o.map(p=>p.t));let g=0;
+  s.p.forEach(p=>{const x=Math.min(p.t,cap);p.t-=x;g+=x});
+  o.forEach((p,k)=>p.c+=Math.floor(g/o.length)+(k<g%o.length?1:0));
+ }
+ W.forEach(p=>{p.w=true;p.sel=false});
+ log(W.map(p=>p.n).join(' + ')+' gewinnt'+(W.length>1?' (geteilt)':'')+' aus Pot '+total);
+ if(s.p.filter(p=>p.t>0).length>1&&s.p.some(p=>!p.f&&!p.w&&p.t>0))s.msg='Side-Pot: Wer hat die nächstbeste Hand?';
+ else{s.p.forEach(p=>p.c+=p.t);newHand()}
+ draw();later();
+}
+function undo(){if(hist.length){s=JSON.parse(hist.pop());raise=0;draw();later()}}
+function setRaise(v){raise=v;$('rv').textContent=v;$('rg').value=v}
+function draw(){
+ $('pot').innerHTML=`<small>Hand ${s.hand}, Blinds ${s.sbv}/${s.sbv*2}<br>${s.win?'Showdown':PH[s.rd-1]}</small><b>${sum('t')}</b><small>${esc(s.msg||'Pot')}</small>`;
+ $('list').innerHTML=s.p.map((p,i)=>{
+  const role=s.over?'':[i==s.d?'Dealer':'',i==s.sb?'SB':'',i==s.bb?'BB':''].filter(Boolean).join(', ');
+  const st=p.gone?'geht':p.f?(p.c?'raus':'pleite'):p.c==0?'All-in':i==s.turn?'ist dran':p.sel?'✓ Gewinner':'';
+  return `<button class="p ${i==s.turn?'turn':''} ${p.sel?'sel':''} ${p.f||p.w?'out':''}" onclick="pick(${i})"><span><b>${esc(p.n)}</b><br><small>${[role,st].filter(Boolean).join(' · ')}</small></span><span class="st">${p.c}<small>${p.r?'gesetzt '+p.r:''}</small></span></button>`}).join('');
+ let h='',p=s.p[s.turn];
+ if(s.win)h=`<div class="row"><small>Tippe oben auf den oder die Gewinner.</small></div><div class="row"><button class="go" onclick="pay()">Auszahlen</button></div>`;
+ else if(p){
+  const due=Math.min(s.cur-p.r,p.c),max=p.r+p.c,lo=Math.min(s.cur+s.min,max);
+  raise=Math.min(max,Math.max(lo,raise));
+  h=`<div class="row"><button onclick="fold()">Fold</button><button class="go" onclick="act(${due})">${due?'Call '+due:'Check'}</button>${max>s.cur?`<button onclick="act(raise-${p.r})">${s.cur?'Erhöhen auf':'Setzen'} <span id="rv">${raise}</span></button>`:''}</div>`;
+  if(max>s.cur){const pot=sum('t')+due,q=x=>Math.min(max,Math.max(lo,Math.round(s.cur+x)));
+   h+=`<input id="rg" type="range" aria-label="Einsatz" min="${lo}" max="${max}" step="1" value="${raise}" oninput="setRaise(+this.value)"><div class="row"><button onclick="setRaise(${lo})">Min</button><button onclick="setRaise(${q(pot/2)})">½ Pot</button><button onclick="setRaise(${q(pot)})">Pot</button><button onclick="setRaise(${max})">All-in</button></div>`}
+ }
+ $('panel').innerHTML=h+`<div class="row"><button onclick="undo()">Rückgängig</button><button onclick="openSheet()">Spieler & Spiel</button></div>`;
+ document.querySelector('.p.turn')?.scrollIntoView({block:'nearest'});
+ save();
+}
+function openSheet(){confirmNew=false;sheet();$('sheet').hidden=false}
+function closeSheet(){$('sheet').hidden=true;if(s.over){keep();newHand()}draw();later()}
+function sheet(){
+ $('sheet').innerHTML=`<div class="row"><button class="go" style="flex:1" onclick="closeSheet()">Fertig</button></div><h2>Spieler</h2>`+
+ s.p.map((p,i)=>p.gone?'':`<div class="row"><input value="${esc(p.n)}" maxlength="14" aria-label="Name" onchange="rename(${i},this.value)"><button ${!s.over&&!p.f&&p.t>0?"disabled":""} onclick="rebuy(${i})">+${s.start}</button><button aria-label="Entfernen" onclick="remove(${i})">✕</button></div><small>${p.c} Chips, ${p.re} Mal nachgekauft</small>`).join('')+
+ `<div class="row"><button style="flex:1" onclick="add()">Spieler hinzufügen</button></div><h2>Neues Spiel</h2><div class="row"><label>Startchips<input id="ns" type="number" inputmode="numeric" value="${s.start}"></label><label>Small Blind<input id="nb" type="number" inputmode="numeric" value="${s.sbv}"></label><label>Verdoppeln alle … Hände (0 = nie)<input id="ne" type="number" inputmode="numeric" value="${s.every}"></label></div><div class="row"><button style="flex:1" onclick="restart()">${confirmNew?'Wirklich? Stand wird gelöscht':'Neues Spiel starten'}</button></div><h2>Verlauf</h2>`+
+ s.log.map(l=>`<div><small>${esc(l)}</small></div>`).join('');
+}
+function rename(i,v){if(v.trim()){s.p[i].n=v.trim();save()}}
+function rebuy(i){keep();const p=s.p[i];p.c+=s.start;p.re++;save();sheet()}
+function add(){if(s.p.filter(p=>!p.gone).length>=10)return;keep();const p=P('Spieler '+(s.p.length+1),s.start);p.f=true;s.p.push(p);save();sheet()}
+function remove(i){
+ if(s.p.filter(p=>!p.gone).length<=2)return;keep();
+ const p=s.p[i],turn=s.turn==i;p.gone=true;
+ if(!s.over&&!p.f){p.f=true;after(turn?i:-1)}
+ save();sheet();
+}
+function restart(){
+ if(!confirmNew){const v=[$('ns').value,$('nb').value,$('ne').value];confirmNew=true;sheet();[$('ns').value,$('nb').value,$('ne').value]=v;return}
+ const c=Math.floor(+$('ns').value),b=Math.floor(+$('nb').value),e=Math.max(0,Math.floor(+$('ne').value));
+ if(c>0&&b>0){keep();fresh(s.p.filter(p=>!p.gone).map(p=>p.n),c,b,e);confirmNew=false;closeSheet()}
+}
+try{const x=JSON.parse(localStorage.getItem('poker3'));if(x&&x.p)s=x}catch(e){}
+if(!s)try{const o=JSON.parse(localStorage.getItem('poker2'));if(o&&o.p){s=Object.assign(o,{start:1000,every:0,hand:1,log:[]});s.p.forEach(p=>p.re=0);s.bb=next(s.sb,q=>q.c>0||q.t>0)}}catch(e){}
+if(!s)fresh(['Tim','Robin','Max','David'],1000,10,0);
+draw();later();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
